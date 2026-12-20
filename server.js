@@ -15,20 +15,7 @@ const SECRET = process.env.SECRET || (() => {
 const SMS_WEBHOOK = process.env.SMS_WEBHOOK_URL || '';
 const IM = { key: process.env.ILETIMERKEZI_KEY || '', hash: process.env.ILETIMERKEZI_HASH || '', sender: process.env.ILETIMERKEZI_SENDER || '' };
 const SMS_ON = !!SMS_WEBHOOK || !!(IM.key && IM.hash && IM.sender);
-const WA = { token: process.env.WA_TOKEN || '', id: process.env.WA_PHONE_ID || '', tpl: process.env.WA_TEMPLATE || '', lang: process.env.WA_LANG || 'tr' };
-const WA_ON = !!(WA.token && WA.id && WA.tpl);
-const DEV_OTP = !(SMS_ON || WA_ON) || process.env.DEV_OTP === '1';
-async function sendWa(phone, code) {
-  const r = await fetch(`https://graph.facebook.com/v21.0/${WA.id}/messages`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + WA.token }, body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: phone.replace('+', ''), type: 'template', template: { name: WA.tpl, language: { code: WA.lang }, components: [{ type: 'body', parameters: [{ type: 'text', text: code }] }, { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: code }] }] } }) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok || !(j.messages && j.messages.length)) { console.log('WhatsApp hatası', JSON.stringify(j).slice(0, 400)); throw new Error('wa'); }
-}
-async function sendCode(phone, code) {
-  let err = null;
-  if (WA_ON) { try { await sendWa(phone, code); return; } catch (e) { err = e; } }
-  if (SMS_ON) { await sendSms(phone, `Şıp doğrulama kodun: ${code}`); return; }
-  throw err || new Error('kanal yok');
-}
+const DEV_OTP = !SMS_ON || process.env.DEV_OTP === '1';
 async function sendSms(phone, text) {
   if (IM.key && IM.hash && IM.sender) {
     const r = await fetch('https://api.iletimerkezi.com/v1/send-sms/json', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ request: { authentication: { key: IM.key, hash: IM.hash }, order: { sender: IM.sender, iys: '0', message: { text, receipents: { number: [phone.replace('+', '')] } } } } }) });
@@ -172,7 +159,7 @@ R('GET', '/api/config', null, () => { const s = S(); return { name: 'Şıp', til
 
 /* --- Kimlik doğrulama --- */
 R('POST', '/api/auth/otp', null, async ({ body, ip }) => {
-  if (WA_ON || SMS_ON) { const t0 = now(), e = (OTP_IP.get(ip) || []).filter(x => x > t0 - 3600000); if (e.length >= 15) bad('Çok fazla istek. Bir saat sonra tekrar dene.', 429); e.push(t0); OTP_IP.set(ip, e); }
+  if (SMS_ON) { const t0 = now(), e = (OTP_IP.get(ip) || []).filter(x => x > t0 - 3600000); if (e.length >= 15) bad('Çok fazla istek. Bir saat sonra tekrar dene.', 429); e.push(t0); OTP_IP.set(ip, e); }
   const phone = normPhone(body.phone); if (!phone) bad('Geçerli bir cep telefonu gir (5xx xxx xx xx)');
   const o = one('SELECT * FROM otps WHERE phone=?', phone), t = now();
   if (o && o.win > t && o.sent >= 5) bad('Çok fazla deneme. Bir saat sonra tekrar dene.', 429);
@@ -181,7 +168,7 @@ R('POST', '/api/auth/otp', null, async ({ body, ip }) => {
   const code = demoAdm ? '123456' : (isAdm && /^\d{6}$/.test(ADMIN_CODE)) ? ADMIN_CODE : String(crypto.randomInt(100000, 1000000));
   const win = o && o.win > t ? o.win : t + 3600000, sent = o && o.win > t ? o.sent + 1 : 1;
   run('INSERT INTO otps(phone,hash,exp,tries,sent,win) VALUES(?,?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET hash=excluded.hash,exp=excluded.exp,tries=0,sent=excluded.sent,win=excluded.win', phone, hashOtp(phone, code), t + 300000, 0, sent, win);
-  if (WA_ON || SMS_ON) { try { await sendCode(phone, code); } catch { bad('Kod gönderilemedi, biraz sonra tekrar dene', 502); } }
+  if (SMS_ON) { try { await sendSms(phone, `Şıp doğrulama kodun: ${code}`); } catch { bad('SMS gönderilemedi, biraz sonra tekrar dene', 502); } }
   return { ok: true, phone, dev_code: DEV_OTP && (!isAdm || demoAdm) ? code : undefined };
 });
 R('POST', '/api/auth/verify', null, ({ body }) => {

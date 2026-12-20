@@ -13,7 +13,30 @@ const SECRET = process.env.SECRET || (() => {
   return fs.readFileSync(f, 'utf8');
 })();
 const SMS_WEBHOOK = process.env.SMS_WEBHOOK_URL || '';
-const DEV_OTP = !SMS_WEBHOOK || process.env.DEV_OTP === '1';
+const IM = { key: process.env.ILETIMERKEZI_KEY || '', hash: process.env.ILETIMERKEZI_HASH || '', sender: process.env.ILETIMERKEZI_SENDER || '' };
+const SMS_ON = !!SMS_WEBHOOK || !!(IM.key && IM.hash && IM.sender);
+const WA = { token: process.env.WA_TOKEN || '', id: process.env.WA_PHONE_ID || '', tpl: process.env.WA_TEMPLATE || '', lang: process.env.WA_LANG || 'tr' };
+const WA_ON = !!(WA.token && WA.id && WA.tpl);
+const DEV_OTP = !(SMS_ON || WA_ON) || process.env.DEV_OTP === '1';
+async function sendWa(phone, code) {
+  const r = await fetch(`https://graph.facebook.com/v21.0/${WA.id}/messages`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + WA.token }, body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: phone.replace('+', ''), type: 'template', template: { name: WA.tpl, language: { code: WA.lang }, components: [{ type: 'body', parameters: [{ type: 'text', text: code }] }, { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: code }] }] } }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !(j.messages && j.messages.length)) { console.log('WhatsApp hatası', JSON.stringify(j).slice(0, 400)); throw new Error('wa'); }
+}
+async function sendCode(phone, code) {
+  let err = null;
+  if (WA_ON) { try { await sendWa(phone, code); return; } catch (e) { err = e; } }
+  if (SMS_ON) { await sendSms(phone, `Şıp doğrulama kodun: ${code}`); return; }
+  throw err || new Error('kanal yok');
+}
+async function sendSms(phone, text) {
+  if (IM.key && IM.hash && IM.sender) {
+    const r = await fetch('https://api.iletimerkezi.com/v1/send-sms/json', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ request: { authentication: { key: IM.key, hash: IM.hash }, order: { sender: IM.sender, iys: '0', message: { text, receipents: { number: [phone.replace('+', '')] } } } } }) });
+    const j = await r.json().catch(() => ({}));
+    if (!(j.response && j.response.status && j.response.status.code === 200)) { console.log('SMS hatası', JSON.stringify(j).slice(0, 300)); throw new Error('sms'); }
+  } else await fetch(SMS_WEBHOOK, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone, text }) });
+}
+const OTP_IP = new Map();
 const ADMIN_CODE = String(process.env.ADMIN_CODE || '');
 const ADMIN_PHONES = (process.env.ADMIN_PHONES || (DEV_OTP ? '+905550000000' : '')).split(',').map(s => s.trim()).filter(Boolean);
 const TILE_URL = process.env.TILE_URL || 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
@@ -148,7 +171,8 @@ const R = (m, p, roles, fn) => routes.push({ m, re: new RegExp('^' + p.replace(/
 R('GET', '/api/config', null, () => { const s = S(); return { name: 'Şıp', tile: TILE_URL, dev_otp: DEV_OTP, sandbox_pay: ALLOW_SANDBOX_PAY, ist: IST, districts: DISTRICTS, veh: VEH, prices: ['moto', 'van', 'kam'].map(k => ({ k, name: VEH[k], base: s['p_' + k + '_base'], km: s['p_' + k + '_km'], min: s['p_' + k + '_min'] })), fee_rate: s.fee_rate, pro_mult: s.pro_mult, iban: s.iban, iban_name: s.iban_name, support_phone: s.support_phone, min_topup: s.min_topup, ai: !!process.env.ANTHROPIC_API_KEY }; });
 
 /* --- Kimlik doğrulama --- */
-R('POST', '/api/auth/otp', null, async ({ body }) => {
+R('POST', '/api/auth/otp', null, async ({ body, ip }) => {
+  if (WA_ON || SMS_ON) { const t0 = now(), e = (OTP_IP.get(ip) || []).filter(x => x > t0 - 3600000); if (e.length >= 15) bad('Çok fazla istek. Bir saat sonra tekrar dene.', 429); e.push(t0); OTP_IP.set(ip, e); }
   const phone = normPhone(body.phone); if (!phone) bad('Geçerli bir cep telefonu gir (5xx xxx xx xx)');
   const o = one('SELECT * FROM otps WHERE phone=?', phone), t = now();
   if (o && o.win > t && o.sent >= 5) bad('Çok fazla deneme. Bir saat sonra tekrar dene.', 429);
@@ -157,7 +181,7 @@ R('POST', '/api/auth/otp', null, async ({ body }) => {
   const code = demoAdm ? '123456' : (isAdm && /^\d{6}$/.test(ADMIN_CODE)) ? ADMIN_CODE : String(crypto.randomInt(100000, 1000000));
   const win = o && o.win > t ? o.win : t + 3600000, sent = o && o.win > t ? o.sent + 1 : 1;
   run('INSERT INTO otps(phone,hash,exp,tries,sent,win) VALUES(?,?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET hash=excluded.hash,exp=excluded.exp,tries=0,sent=excluded.sent,win=excluded.win', phone, hashOtp(phone, code), t + 300000, 0, sent, win);
-  if (SMS_WEBHOOK) { try { await fetch(SMS_WEBHOOK, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone, text: `Şıp doğrulama kodun: ${code}` }) }); } catch { bad('SMS gönderilemedi', 502); } }
+  if (WA_ON || SMS_ON) { try { await sendCode(phone, code); } catch { bad('Kod gönderilemedi, biraz sonra tekrar dene', 502); } }
   return { ok: true, phone, dev_code: DEV_OTP && (!isAdm || demoAdm) ? code : undefined };
 });
 R('POST', '/api/auth/verify', null, ({ body }) => {
@@ -458,7 +482,7 @@ const server = http.createServer(async (req, res) => {
       const r = routes.find(x => x.m === req.method && x.re.test(pth)); if (!r) return send(404, { error: 'Bulunamadı' });
       let user = null; if (r.roles) { if (!tk || !r.roles.includes(tk.r)) return send(tk ? 403 : 401, { error: tk ? 'Yetkisiz' : 'Oturum gerekli' }); const row = one('SELECT id,role FROM users WHERE id=?', tk.u); if (!row) return send(401, { error: 'Oturum geçersiz' }); user = { id: row.id, role: row.role }; }
       const body = req.method === 'GET' ? {} : await readBody(req);
-      const out = await r.fn({ user, body, q, p: r.re.exec(pth).groups || {} }, res); if (out === null) return; return send(200, out);
+      const out = await r.fn({ user, body, q, ip: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim(), p: r.re.exec(pth).groups || {} }, res); if (out === null) return; return send(200, out);
     }
     let f = pth === '/' ? '/index.html' : pth; f = path.normalize(path.join(PUB, f));
     if (!f.startsWith(PUB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(PUB, 'index.html');

@@ -1,0 +1,70 @@
+const {spawn}=require('child_process');const fs=require('fs');
+const DIR='/tmp/sip2-testdata';fs.rmSync(DIR,{recursive:true,force:true});
+const p=spawn('node',['server.js'],{cwd:'/tmp/sip2',env:{...process.env,PORT:'3111',DATA_DIR:DIR,ALLOW_SANDBOX_PAY:'0'}});
+let out='';p.stdout.on('data',d=>out+=d);p.stderr.on('data',d=>out+=d);
+const B='http://localhost:3111';
+async function api(m,u,body,tok){const r=await fetch(B+u,{method:m,headers:{'content-type':'application/json',...(tok?{authorization:'Bearer '+tok}:{})},body:body?JSON.stringify(body):undefined});let j;try{j=await r.json()}catch{j={}};return{s:r.status,...j}}
+async function login(phone,role,name){const o=await api('POST','/api/auth/otp',{phone});if(!o.dev_code)throw new Error('otp '+JSON.stringify(o));const v=await api('POST','/api/auth/verify',{phone,code:o.dev_code,role,name});if(!v.token)throw new Error('verify '+JSON.stringify(v));return v.token}
+const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)process.exitCode=1};
+const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+(async()=>{
+ await new Promise(r=>setTimeout(r,1200));
+ const adm=await login('+905550000000','admin','Yönetici');
+ const cus=await login('0532 111 22 33','customer','Ayşe Müşteri');
+ const drv=await login('+905321112244','driver','Ali Sürücü');
+ let r=await api('GET','/api/driver/orders',null,drv);ok(r.s===403,'onaysız sürücü sipariş göremez');
+ r=await api('PUT','/api/driver/profile',{name:'Ali Sürücü',vehicle:'moto',plate:'34 ABC 123'},drv);ok(r.ok,'profil');
+ r=await api('POST','/api/driver/submit',null,drv);ok(r.s===400,'eksik belgede gönderilemez');
+ for(const t of ['kimlik','ehliyet','ruhsat','selfie','sabika'])await api('POST','/api/driver/doc',{type:t,data:png},drv);
+ r=await api('POST','/api/driver/submit',null,drv);ok(r.ok,'başvuru gönderildi');
+ let me=await api('GET','/api/me',null,drv);const did=me.id;ok(me.driver.status==='pending','durum pending');
+ r=await api('GET','/api/admin/drivers?status=pending',null,adm);ok(r.drivers.length===1,'admin bekleyen listesi');
+ r=await fetch(B+'/api/admin/doc/'+did+'/kimlik?t='+adm);ok(r.status===200&&r.headers.get('content-type')==='image/png','belge görüntüleme');
+ r=await api('POST','/api/admin/drivers/'+did+'/approve',{},adm);ok(r.ok,'onay');
+ me=await api('GET','/api/me',null,drv);ok(me.driver.balance===100&&me.driver.status==='approved','hoş geldin bonusu 100 TL');
+ r=await api('POST','/api/driver/online',{online:true},drv);ok(r.ok,'çevrimiçi');
+ const A={text:'Kadıköy Rıhtım',lat:40.9916,lng:29.0245},Bp={text:'Beşiktaş Çarşı',lat:41.0430,lng:29.0075};
+ r=await api('POST','/api/quote',{pickup:A,drop:Bp,km:9},cus);ok(r.items&&r.items.length===3,'fiyat teklifi '+JSON.stringify(r.items&&r.items[0]));
+ r=await api('POST','/api/quote',{pickup:{lat:39.9,lng:32.8},drop:Bp},cus);ok(r.s===400,'İstanbul dışı reddedildi');
+ r=await api('POST','/api/orders',{pickup:A,drop:Bp,veh:'moto',km:9,pay:'card',note:'Evrak zarfı'},cus);ok(r.id,'sipariş oluştu fare='+r.fare);const oid=r.id;
+ r=await api('GET','/api/driver/orders',null,drv);ok(r.orders.length===1&&!r.orders[0].pin,'sürücü siparişi görür, PIN görmez');
+ r=await api('POST','/api/orders/'+oid+'/bid',{amount:500},drv);ok(r.s===400,'aralık dışı teklif reddedildi');
+ const fare=(await api('GET','/api/orders/'+oid,null,cus)).fare;
+ r=await api('POST','/api/orders/'+oid+'/bid',{amount:fare+10},drv);ok(r.ok,'teklif');
+ let o=await api('GET','/api/orders/'+oid,null,cus);ok(o.bids.length===1,'müşteri teklifi görür');
+ r=await api('POST','/api/orders/'+oid+'/accept-bid/'+o.bids[0].id,{},cus);ok(r.ok,'teklif kabul');
+ me=await api('GET','/api/me',null,drv);const fee=Math.round((fare+10)*.15);ok(me.driver.balance===100-fee,'hizmet bedeli düştü '+fee+' kalan '+me.driver.balance);
+ o=await api('GET','/api/orders/'+oid,null,cus);ok(o.status==='accepted'&&o.driver.plate==='34 ABC 123'&&o.fare===fare+10,'müşteri sürücüyü görür');
+ r=await api('POST','/api/driver/location',{lat:41.0,lng:29.03},drv);ok(r.ok,'konum');
+ r=await api('POST','/api/orders/'+oid+'/deliver',{pin:'0000'},drv);ok(r.s===409,'yük alınmadan teslim edilemez');
+ r=await api('POST','/api/orders/'+oid+'/pickup',{},drv);ok(r.ok,'yük alındı');
+ r=await api('POST','/api/orders/'+oid+'/deliver',{pin:'0000'},drv);ok(r.s===400,'yanlış PIN');
+ r=await api('POST','/api/orders/'+oid+'/deliver',{pin:o.pin},drv);ok(r.ok,'teslim');
+ r=await api('POST','/api/orders/'+oid+'/rate',{stars:5,review:'Süper'},cus);ok(r.ok,'puan');
+ r=await api('POST','/api/orders/'+oid+'/rate',{stars:5},cus);ok(r.s===409,'çift puan engellendi');
+ r=await api('GET','/api/bonus',null,drv);ok(r.completed===1&&r.missions[0].ready,'görev hazır');
+ r=await api('POST','/api/bonus/claim',{key:'m1'},drv);ok(r.ok,'bonus alındı');
+ r=await api('POST','/api/bonus/claim',{key:'m1'},drv);ok(r.s===409,'çift bonus engellendi');
+ r=await api('POST','/api/wallet/topup',{amount:300,method:'sandbox'},drv);ok(r.s===403,'sandbox kapalıyken kart ödemesi yok');
+ r=await api('POST','/api/wallet/topup',{amount:300,method:'havale'},drv);ok(r.ok&&!r.credited,'havale talebi');
+ let mo=await api('GET','/api/admin/money',null,adm);ok(mo.topups.length===1,'admin talebi görür');
+ r=await api('POST','/api/admin/topups/'+mo.topups[0].id+'/approve',{},adm);ok(r.ok,'talep onay');
+ r=await api('POST','/api/wallet/withdraw',{amount:100,iban:'TR330006100519786457841326'},drv);ok(r.ok,'çekim talebi');
+ r=await api('POST','/api/wallet/withdraw',{amount:100,iban:'12'},drv);ok(r.s===400,'geçersiz IBAN');
+ let w=await api('GET','/api/wallet',null,drv);console.log('  bakiye',w.balance,'defter',w.ledger.map(l=>l.kind+':'+l.amount).join(','));
+ // iptal + iade
+ const o2=(await api('POST','/api/orders',{pickup:A,drop:Bp,veh:'moto',km:9,pay:'cash'},cus)).id;
+ r=await api('POST','/api/orders/'+o2+'/accept',{},drv);ok(r.ok,'doğrudan kabul');const b1=(await api('GET','/api/wallet',null,drv)).balance;
+ r=await api('POST','/api/orders/'+o2+'/cancel',{},cus);ok(r.ok,'müşteri iptal');const b2=(await api('GET','/api/wallet',null,drv)).balance;ok(b2>b1,'hizmet bedeli iade '+b1+'→'+b2);
+ // yetki
+ r=await api('GET','/api/admin/stats',null,cus);ok(r.s===403,'müşteri admin API açamaz');
+ r=await api('GET','/api/orders/'+oid,null,await login('+905329998877','customer','Başka'));ok(r.s===403,'başkasının siparişi görülemez');
+ r=await api('GET','/api/admin/stats',null,adm);ok(r.orders_total===2&&r.fee_total>0,'istatistik '+JSON.stringify({o:r.orders_total,fee:r.fee_total,gmv:r.gmv}));
+ r=await api('POST','/api/support',{text:'Teknik hizmet bedeli nedir?'},cus);ok(/%15/.test(r.reply),'destek botu');
+ r=await api('POST','/api/ai/suggest',{text:'3 koli ve bir buzdolabı'},cus);ok(r.veh==='van','araç önerisi '+r.veh);
+ r=await api('GET','/api/heat',null,drv);ok(r.zones.length>20,'ısı haritası');
+ r=await api('GET','/api/geo/route?alat=40.99&alng=29.02&blat=41.04&blng=29.0',null,cus);ok(r.coords&&r.coords.length>=2,'rota (çevrimdışı yedek '+(r.approx?'evet':'hayır')+')');
+ // OTP kötüye kullanım
+ let bad=0;for(let i=0;i<6;i++){const x=await api('POST','/api/auth/otp',{phone:'+905331110000'});if(x.s===429)bad++}ok(bad>=1,'OTP hız sınırı');
+ p.kill();
+})().catch(e=>{console.error('HATA',e);p.kill();process.exit(1)});

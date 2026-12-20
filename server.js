@@ -14,6 +14,7 @@ const SECRET = process.env.SECRET || (() => {
 })();
 const SMS_WEBHOOK = process.env.SMS_WEBHOOK_URL || '';
 const DEV_OTP = !SMS_WEBHOOK || process.env.DEV_OTP === '1';
+const ADMIN_CODE = String(process.env.ADMIN_CODE || '');
 const ADMIN_PHONES = (process.env.ADMIN_PHONES || (DEV_OTP ? '+905550000000' : '')).split(',').map(s => s.trim()).filter(Boolean);
 const TILE_URL = process.env.TILE_URL || 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
 const OSRM = process.env.OSRM_URL || 'https://router.project-osrm.org';
@@ -152,11 +153,12 @@ R('POST', '/api/auth/otp', null, async ({ body }) => {
   const o = one('SELECT * FROM otps WHERE phone=?', phone), t = now();
   if (o && o.win > t && o.sent >= 5) bad('Çok fazla deneme. Bir saat sonra tekrar dene.', 429);
   if (o && o.exp - 240000 > t) bad('Kod az önce gönderildi, 1 dakika bekle.', 429);
-  const code = DEV_OTP && phone === '+905550000000' ? '123456' : String(crypto.randomInt(100000, 1000000));
+  const isAdm = ADMIN_PHONES.includes(phone), demoAdm = !process.env.ADMIN_PHONES && DEV_OTP && phone === '+905550000000';
+  const code = demoAdm ? '123456' : (isAdm && /^\d{6}$/.test(ADMIN_CODE)) ? ADMIN_CODE : String(crypto.randomInt(100000, 1000000));
   const win = o && o.win > t ? o.win : t + 3600000, sent = o && o.win > t ? o.sent + 1 : 1;
   run('INSERT INTO otps(phone,hash,exp,tries,sent,win) VALUES(?,?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET hash=excluded.hash,exp=excluded.exp,tries=0,sent=excluded.sent,win=excluded.win', phone, hashOtp(phone, code), t + 300000, 0, sent, win);
   if (SMS_WEBHOOK) { try { await fetch(SMS_WEBHOOK, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone, text: `Şıp doğrulama kodun: ${code}` }) }); } catch { bad('SMS gönderilemedi', 502); } }
-  return { ok: true, phone, dev_code: DEV_OTP ? code : undefined };
+  return { ok: true, phone, dev_code: DEV_OTP && (!isAdm || demoAdm) ? code : undefined };
 });
 R('POST', '/api/auth/verify', null, ({ body }) => {
   const phone = normPhone(body.phone), code = String(body.code || ''), role = body.role;

@@ -134,7 +134,7 @@ D['d/bonus'] = async () => {
     mode: 'page', tab: true, html: pageHead('Bonus') + `<div class="grid2"><div class="stat"><div class="xs mut">Kalan bakiye</div><div class="n ok">${TL(d.balance)}</div></div><div class="stat"><div class="xs mut">Kazanılan bonus</div><div class="n">${TL(b.earned)}</div></div></div>
   <div class="hero" style="background:linear-gradient(160deg,#5B5BF0,#8B5CF6)"><h2 style="color:#fff;text-align:center;font-size:20px">Daha fazla sipariş al</h2>
   ${b.missions.map(m => `<div class="card row" style="margin:0 0 10px"><div style="flex:1"><div class="b">${m.title}</div><div class="ok b sm">💸 ${m.bonus} ₺ <span class="mut" style="font-weight:500">(${Math.min(b.completed, m.need)}/${m.need})</span></div></div><button class="btn s ${m.claimed ? 'soft' : m.ready ? 'ok' : ''}" style="${m.claimed || !m.ready ? '' : ''}" ${m.ready ? `data-a="claim" data-k="${m.key}"` : 'disabled'}>${m.claimed ? 'Alındı' : m.ready ? 'Ödülü al' : 'Devam'}</button></div>`).join('')}
-  <div class="card row" style="margin:0"><div style="flex:1"><div class="b">Şoför davet et, ödül kazan</div><div class="ok b sm">💸 Davet başına ${b.ref_bonus} ₺ · ${b.invited} davet</div></div><button class="btn s" data-a="go" data-h="#/d/invite">Öner</button></div></div>`
+  <div class="card row" style="margin:0"><div style="flex:1"><div class="b">Müşteri getir, her siparişte kazan</div><div class="ok b sm">💸 Getirdiğin müşterinin her siparişinden pay · ${b.cust_active} müşteri</div></div><button class="btn s" data-a="go" data-h="#/d/invite">Öner</button></div></div>`
   };
 };
 ACT.claim = async el => { const r = await act(() => POST('/api/bonus/claim', { key: el.dataset.k })); if (r) { toast(`+${r.bonus} ₺ bakiyene eklendi`); await loadMe(); render(true); } };
@@ -154,17 +154,21 @@ D['d/me'] = () => {
 };
 D['d/academy'] = () => ({ mode: 'page', tab: false, html: pageHead('Şoför akademisi') + `<div class="card" style="padding:4px 14px">${[['shield', 'Güvenli teslimat', 'PIN doğrulama, yük kontrolü ve fotoğraf alışkanlıkları'], ['wallet', 'Teknik hizmet bedeli nasıl işler?', `Her sipariş kabulünde ücretin %${ST.cfg.fee_rate}’i bakiyenden düşer`], ['gem', 'Pro siparişlere nasıl girilir?', 'Koşullar ve avantajlar'], ['star', 'Yüksek puan için ipuçları', 'Zamanında alım, iletişim, özenli taşıma']].map(([i, t, s]) => `<div class="li" style="cursor:default"><div class="ic">${I(i)}</div><div><div class="b">${t}</div><div class="xs mut">${s}</div></div></div>`).join('')}</div>` });
 D['d/invite'] = async () => {
-  const b = await GET('/api/bonus'), code = ST.me.ref_code;
-  return { mode: 'page', tab: false, html: pageHead('Davet et, kazan') + `<div class="hero c"><div style="font-size:46px">🎁</div><h2 style="color:#fff;font-size:22px">Arkadaşını getir, ödül kazan</h2><p style="opacity:.9;margin:0">Davet ettiğin sürücü ilk teslimatını yapınca ${b.ref_bonus} ₺ bakiyene eklenir.</p></div><div class="card c"><div class="xs mut">Davet kodun</div><div class="pin mt8" style="letter-spacing:8px;font-size:30px;padding-left:20px">${esc(code)}</div><button class="btn mt12" data-a="copyCode" data-c="${esc(code)}">${I('copy')} Kodu kopyala</button><button class="btn soft" data-a="shareCode" data-c="${esc(code)}">Paylaş</button></div><div class="card row sb"><span>Davet ettiklerin</span><b>${b.invited}</b></div>` };
+  const b = await GET('/api/bonus'), code = ST.me.ref_code, link = location.origin + '/?ref=' + code;
+  const nx = b.next_n ? `<div class="xs mut mt8">${b.next_n - b.cust_active} müşteri daha getirirsen payın %${b.next_share} olur.</div>` : '<div class="xs ok mt8">En yüksek kademedesin.</div>';
+  return { mode: 'page', tab: false, html: pageHead('Müşteri getir, kazan') + `<div class="hero c"><div style="font-size:46px">💸</div><h2 style="color:#fff;font-size:22px">Getirdiğin müşteri her sipariş verdiğinde sen de kazan</h2><p style="opacity:.9;margin:0">Davet ettiğin müşterinin her teslim edilen siparişinde, teknik hizmet bedelinin %${b.share}’i bakiyene eklenir. Ömür boyu.</p></div>
+  <div class="card c"><div class="xs mut">Davet kodun</div><div class="pin mt8" style="letter-spacing:8px;font-size:30px;padding-left:20px">${esc(code)}</div><button class="btn mt12" data-a="copyCode" data-c="${esc(link)}">${I('copy')} Davet bağlantısını kopyala</button><button class="btn soft" data-a="shareCode" data-c="${esc(code)}">Paylaş</button><div class="xs mut mt8">Müşteri bağlantıdan girer ya da kayıtta kodunu yazar.</div></div>
+  <div class="card"><div class="row sb"><span>Sipariş veren müşterilerin</span><b>${b.cust_active}</b></div><div class="row sb mt8"><span>Kayıtlı müşterilerin</span><b>${b.cust_total}</b></div><div class="row sb mt8"><span>Şu anki payın</span><b>%${b.share}</b></div><div class="row sb mt8"><span>Toplam davet gelirin</span><b class="ok">${TL(b.passive)}</b></div>${nx}</div>
+  <div class="card flat sm">${I('info', 's')} Sürücü davet etmek için: arkadaşın kayıtta kodunu yazarsa ilk teslimatında ${b.ref_bonus} ₺ bonus kazanırsın.</div>` };
 };
 Object.assign(ACT, {
   copyCode: async el => { try { await navigator.clipboard.writeText(el.dataset.c); toast('Kod kopyalandı'); } catch { toast(el.dataset.c); } },
-  shareCode: async el => { const t = `Şıp'ta sürücü ol! Davet kodum: ${el.dataset.c} — ${location.origin}`; if (navigator.share) { try { await navigator.share({ text: t }); } catch { } } else ACT.copyCode({ dataset: { c: t } }); }
+  shareCode: async el => { const t = `Şıp ile İstanbul’da kurye ve panelvan çağır! Davet kodum: ${el.dataset.c} — ${location.origin}/?ref=${el.dataset.c}`; if (navigator.share) { try { await navigator.share({ text: t }); } catch { } } else ACT.copyCode({ dataset: { c: t } }); }
 });
 
 /* ---------- Cüzdan ---------- */
 D['d/wallet'] = async () => {
-  const w = await GET('/api/wallet'), K = { fee: ['Teknik hizmet bedeli', 'r'], topup: ['Bakiye yükleme', 'g'], bonus: ['Bonus', 'o'], refund: ['İade', 'g'], withdraw: ['Çekim', 'r'], adjust: ['Düzeltme', ''] };
+  const w = await GET('/api/wallet'), K = { fee: ['Teknik hizmet bedeli', 'r'], topup: ['Bakiye yükleme', 'g'], bonus: ['Bonus', 'o'], passive: ['Davet geliri', 'g'], refund: ['İade', 'g'], withdraw: ['Çekim', 'r'], adjust: ['Düzeltme', ''] };
   const pend = w.topups.filter(t => t.status === 'pending');
   return {
     mode: 'page', tab: false, html: pageHead('Bakiye') + `<div class="hero"><div style="opacity:.85">Kullanılabilir bakiye</div><div style="font-size:38px;font-weight:800;letter-spacing:-1px">${TL(w.balance)}</div><div class="row g8 mt16"><button class="btn acc" style="height:46px" data-a="topupSheet">${I('plus')} Yükle</button><button class="btn" style="height:46px;background:rgba(255,255,255,.2);box-shadow:none" data-a="withdrawSheet">Çekim</button></div></div>

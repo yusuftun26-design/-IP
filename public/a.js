@@ -87,6 +87,7 @@ A['a/live'] = async () => {
 
 const SET = [['Gelir', [['fee_rate', 'Teknik hizmet bedeli (%)'], ['pro_mult', 'Pro fiyat çarpanı'], ['welcome_bonus', 'Hoş geldin bonusu (₺)'], ['ref_bonus', 'Davet bonusu (₺)'], ['bid_pct', 'Pazarlık aralığı (±%)']]],
 ['Fiyatlandırma (₺)', [['p_moto_base', 'Motosiklet · açılış'], ['p_moto_km', 'Motosiklet · km başı'], ['p_moto_min', 'Motosiklet · asgari'], ['p_van_base', 'Panelvan · açılış'], ['p_van_km', 'Panelvan · km başı'], ['p_van_min', 'Panelvan · asgari'], ['p_kam_base', 'Kamyonet · açılış'], ['p_kam_km', 'Kamyonet · km başı'], ['p_kam_min', 'Kamyonet · asgari']]],
+['Davet geliri (hizmet bedelinden %)', [['ref_share', '1. kademe payı (%)'], ['ref_n2', '2. kademe için müşteri sayısı'], ['ref_share2', '2. kademe payı (%)'], ['ref_n3', '3. kademe için müşteri sayısı'], ['ref_share3', '3. kademe payı (%)']]],
 ['Pro koşulları', [['pro_orders', 'Gereken teslimat'], ['pro_days', 'Gereken gün'], ['pro_min_rating', 'Asgari puan']]],
 ['Ödeme ve destek', [['iban_name', 'Hesap sahibi'], ['iban', 'IBAN'], ['min_topup', 'Asgari yükleme (₺)'], ['support_phone', 'Destek telefonu'], ['auto_cancel_min', 'Otomatik iptal (dk)'], ['istanbul_only', 'Yalnızca İstanbul (1/0)']]]];
 A['a/settings'] = async () => {

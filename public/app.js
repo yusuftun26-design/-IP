@@ -166,6 +166,7 @@ function logout(silent) { try { localStorage.removeItem('sip_t'); } catch { } ST
 
 /* ---------- Kimlik doğrulama ekranı ---------- */
 const AU = { role: 'customer', step: 1, phone: '', name: '', ref: '', dev: '', busy: false };
+try { const q = new URLSearchParams(location.search).get('ref'); if (q) AU.ref = q.toUpperCase().slice(0, 8); } catch { }
 const Auth = {
   view() {
     const a = AU, drv = a.role === 'driver', adm = a.role === 'admin';
@@ -175,7 +176,7 @@ const Auth = {
     ${a.step === 1 ? `
       <label class="l">Cep telefonu</label><div class="field"><span class="b">+90</span><input id="ph" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="5xx xxx xx xx" maxlength="14" value="${esc(a.phone)}" data-m="phone"></div>
       ${adm ? '' : `<label class="l">Ad soyad <span style="text-transform:none;font-weight:500">(yeni hesap için)</span></label><div class="field">${I('user')}<input id="nm" type="text" autocomplete="name" placeholder="Adın soyadın" value="${esc(a.name)}" data-m="name"></div>`}
-      ${drv ? `<label class="l">Davet kodu <span style="text-transform:none;font-weight:500">(varsa)</span></label><div class="field">${I('gift')}<input type="text" placeholder="ABC123" maxlength="8" value="${esc(a.ref)}" data-m="ref" style="text-transform:uppercase"></div>` : ''}
+      ${!adm ? `<label class="l">Davet kodu <span style="text-transform:none;font-weight:500">(varsa)</span></label><div class="field">${I('gift')}<input type="text" placeholder="ABC123" maxlength="8" value="${esc(a.ref)}" data-m="ref" style="text-transform:uppercase"></div>` : ''}
       <button class="btn mt16" data-a="auSend" ${a.busy ? 'disabled' : ''}>${a.busy ? '<div class="spin"></div>' : 'Kod gönder'}</button>`
       : `<p class="mut">+90 ${esc(a.phone)} numarasına gönderilen 6 haneli kodu gir.</p>
       <div class="field"><input id="otp" class="otp" type="tel" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••" data-m="code" data-on="auOtp"></div>

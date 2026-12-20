@@ -46,7 +46,7 @@ const now = () => Date.now();
 const tx = fn => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
 
 /* ---------- Ayarlar ---------- */
-const DEF = { fee_rate: 15, pro_mult: 1.8, welcome_bonus: 100, ref_bonus: 50, bid_pct: 30, pro_orders: 8, pro_days: 15, pro_min_rating: 4.5, istanbul_only: 1,
+const DEF = { fee_rate: 15, pro_mult: 1.8, welcome_bonus: 100, ref_bonus: 50, ref_share: 20, ref_share2: 30, ref_share3: 40, ref_n2: 10, ref_n3: 50, bid_pct: 30, pro_orders: 8, pro_days: 15, pro_min_rating: 4.5, istanbul_only: 1,
   p_moto_base: 60, p_moto_km: 9, p_moto_min: 90, p_van_base: 250, p_van_km: 22, p_van_min: 300, p_kam_base: 400, p_kam_km: 32, p_kam_min: 500,
   iban: '', iban_name: '', support_phone: '', min_topup: 100, auto_cancel_min: 30 };
 function S() { const o = { ...DEF }; for (const r of all('SELECT key,value FROM settings')) o[r.key] = typeof DEF[r.key] === 'number' ? +r.value : r.value; return o; }
@@ -173,7 +173,7 @@ R('POST', '/api/auth/verify', null, ({ body }) => {
   if (!u) {
     isNew = true; const name = str(body.name, 60, 'Ad soyad', false) || null;
     const ref = crypto.randomBytes(3).toString('hex').toUpperCase(); let refBy = null;
-    if (body.ref) { const r = one('SELECT id FROM users WHERE ref_code=?', String(body.ref).toUpperCase()); if (r) refBy = r.id; }
+    if (body.ref) { const r = one('SELECT u.id,u.phone FROM users u WHERE u.ref_code=?', String(body.ref).toUpperCase()); if (r && r.phone !== phone) refBy = r.id; }
     const id = run('INSERT INTO users(phone,role,name,ref_code,referred_by,created) VALUES(?,?,?,?,?,?)', phone, role, name, ref, refBy, now()).lastInsertRowid;
     if (role === 'driver') run('INSERT INTO drivers(user_id) VALUES(?)', id);
     u = one('SELECT * FROM users WHERE id=?', id);
@@ -259,12 +259,21 @@ R('POST', '/api/orders/:id/bid', ['driver'], ({ user, p, body }) => {
   note(o.customer_id, 'ord', `Siparişin için ${amt} TL teklif geldi (${o.code}).`); emit([o.customer_id], { t: 'order', id: o.id }); return { ok: true };
 });
 R('POST', '/api/orders/:id/pickup', ['driver'], ({ user, p }) => { const o = one('SELECT * FROM orders WHERE id=? AND driver_id=?', p.id, user.id); if (!o || o.status !== 'accepted') bad('Sipariş uygun durumda değil', 409); run("UPDATE orders SET status='picked',picked_at=? WHERE id=?", now(), o.id); note(o.customer_id, 'ord', `Yükün alındı, yola çıkıldı (${o.code}).`); emit([o.customer_id, user.id, ...adminIds()], { t: 'order', id: o.id }); return { ok: true }; });
+function refCustomers(id) { return one("SELECT COUNT(DISTINCT u.id) n FROM users u JOIN orders o ON o.customer_id=u.id AND o.status='delivered' WHERE u.referred_by=? AND u.role='customer'", id).n; }
+function refTier(n, s) { return n >= s.ref_n3 ? s.ref_share3 : n >= s.ref_n2 ? s.ref_share2 : s.ref_share; }
+function payRefShare(o, did) {
+  const c = one('SELECT referred_by FROM users WHERE id=?', o.customer_id); if (!c || !c.referred_by || c.referred_by === did) return;
+  const r = one("SELECT u.id FROM users u JOIN drivers d ON d.user_id=u.id WHERE u.id=? AND u.role='driver' AND d.status='approved'", c.referred_by); if (!r) return;
+  const s = S(), amt = Math.round((o.fee || 0) * refTier(refCustomers(r.id), s) / 100); if (amt < 1) return;
+  addLedger(r.id, 'passive', amt, 'ŞP' + o.code); note(r.id, 'dsc', `Davet gelirin: +${amt} TL. Getirdiğin müşteri sipariş verdi (${o.code}).`);
+}
 R('POST', '/api/orders/:id/deliver', ['driver'], ({ user, p, body }) => tx(() => {
   const o = one('SELECT * FROM orders WHERE id=? AND driver_id=?', p.id, user.id); if (!o || o.status !== 'picked') bad('Sipariş uygun durumda değil', 409);
   if (String(body.pin) !== o.pin) bad('PIN kodu hatalı');
   run("UPDATE orders SET status='delivered',delivered_at=? WHERE id=?", now(), o.id); run('UPDATE drivers SET completed=completed+1 WHERE user_id=?', user.id);
   const d = one('SELECT completed FROM drivers WHERE user_id=?', user.id), u = one('SELECT referred_by FROM users WHERE id=?', user.id);
   if (d.completed === 1 && u.referred_by) { const s = S(); if (!one('SELECT 1 FROM claims WHERE user_id=? AND key=?', u.referred_by, 'ref' + user.id)) { run('INSERT INTO claims VALUES(?,?,?)', u.referred_by, 'ref' + user.id, now()); const rb = one('SELECT role FROM users WHERE id=?', u.referred_by); if (rb.role === 'driver') { addLedger(u.referred_by, 'bonus', s.ref_bonus, 'Davet bonusu'); note(u.referred_by, 'dsc', `Davet bonusu: ${s.ref_bonus} TL bakiyene eklendi.`); } } }
+  payRefShare(o, user.id);
   note(o.customer_id, 'ord', `Teslimat tamamlandı (${o.code}). Sürücüyü puanlamayı unutma.`); note(user.id, 'ord', `Teslimat tamamlandı: ${o.fare} TL (${o.code}).`);
   emit([o.customer_id, user.id, ...adminIds()], { t: 'order', id: o.id }); return { ok: true };
 }));
@@ -367,7 +376,7 @@ R('POST', '/api/wallet/withdraw', ['driver'], ({ user, body }) => tx(() => {
 R('GET', '/api/bonus', ['driver'], ({ user }) => {
   const st = driverStats(user.id), claimed = new Set(all('SELECT key FROM claims WHERE user_id=?', user.id).map(r => r.key));
   const refs = all("SELECT u.id,u.name,d.completed FROM users u JOIN drivers d ON d.user_id=u.id WHERE u.referred_by=?", user.id);
-  return { completed: st.completed, missions: MISSIONS.map(m => ({ ...m, claimed: claimed.has(m.key), ready: st.completed >= m.need && !claimed.has(m.key) })), invited: refs.length, ref_bonus: S().ref_bonus, earned: one("SELECT COALESCE(SUM(amount),0) s FROM ledger WHERE user_id=? AND kind='bonus'", user.id).s };
+  return { completed: st.completed, missions: MISSIONS.map(m => ({ ...m, claimed: claimed.has(m.key), ready: st.completed >= m.need && !claimed.has(m.key) })), invited: refs.length, ref_bonus: S().ref_bonus, ...(() => { const s = S(), n = refCustomers(user.id), t = refTier(n, s), nx = n < s.ref_n2 ? [s.ref_n2, s.ref_share2] : n < s.ref_n3 ? [s.ref_n3, s.ref_share3] : null; return { cust_active: n, cust_total: one("SELECT COUNT(*) n FROM users WHERE referred_by=? AND role='customer'", user.id).n, share: t, next_n: nx && nx[0], next_share: nx && nx[1], fee_rate: s.fee_rate, passive: one("SELECT COALESCE(SUM(amount),0) s FROM ledger WHERE user_id=? AND kind='passive'", user.id).s }; })(), earned: one("SELECT COALESCE(SUM(amount),0) s FROM ledger WHERE user_id=? AND kind='bonus'", user.id).s };
 });
 R('POST', '/api/bonus/claim', ['driver'], ({ user, body }) => tx(() => {
   const m = MISSIONS.find(x => x.key === body.key); if (!m) bad('Görev bulunamadı'); const st = driverStats(user.id);

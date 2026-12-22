@@ -6,8 +6,8 @@ const U='http://localhost:3112/';const errs=[];
 const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)process.exitCode=1};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function mk(b,geo){const c=await b.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,geolocation:geo,permissions:['geolocation'],locale:'tr-TR'});const p=await c.newPage();p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>{if(m.type()==='error'&&!/tile|ERR_|Failed to load resource/.test(m.text()))errs.push(m.text())});return p}
-async function login(p,role,phone,name){await p.goto(U);await p.waitForSelector('.auth');
- if(role==='driver')await p.click('[data-r=driver]');if(role==='admin')await p.click('[data-r=admin]');
+async function login(p,role,phone,name){await p.goto(role==='admin'?U+'#/yonetim':U);if(role==='admin')await p.reload();await p.waitForSelector('.auth');
+ if(role==='driver')await p.click('[data-r=driver]');
  await p.fill('#ph',phone);if(name&&await p.$('#nm'))await p.fill('#nm',name);await p.click('[data-a=auSend]');await p.waitForSelector('#otp');
  const code=await p.evaluate(()=>AU.dev);await p.fill('#otp',code);await p.waitForFunction(()=>ST.token&&ST.me,null,{timeout:8000})}
 (async()=>{

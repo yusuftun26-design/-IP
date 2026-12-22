@@ -19,3 +19,14 @@ Müşteri ücreti sürücüye nakit öder. Kart ödemesi için iyzico/PayTR ente
 
 ## Yapılması gerekenler (kod dışı)
 Şirket/vergi kaydı, KVKK ve kullanım sözleşmesi metinleri, kurye/taşıma mevzuatı (K/ yetki belgeleri), Google Play hesabı (25$), SMS ve ödeme sağlayıcı sözleşmeleri, harita/tile sağlayıcı ticari planı.
+
+## Anahtarlar (Render > Environment)
+| Değişken | Ne için |
+|---|---|
+| SECRET, ADMIN_PHONES, ADMIN_CODE | Zorunlu. Yönetici girişi: /#/yonetim |
+| GOOGLE_MAPS_KEY | Google Haritalar (harita, açık adres arama, rota). Maps JavaScript, Places (New), Geocoding, Routes API açık olmalı |
+| WA_TOKEN, WA_PHONE_ID, WA_TEMPLATE, WA_LANG | WhatsApp ile giriş kodu |
+| ILETIMERKEZI_KEY, ILETIMERKEZI_HASH, ILETIMERKEZI_SENDER | SMS ile giriş kodu (WhatsApp başarısız olursa yedek) |
+| HERE_API_KEY | İsteğe bağlı sunucu tarafı yedek arama/rota |
+| TILE_URL | Google yoksa harita altlığı |
+Anahtar yoksa ilgili özellik kapalı kalır, uygulama eski yönteme düşer.

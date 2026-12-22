@@ -15,7 +15,20 @@ const SECRET = process.env.SECRET || (() => {
 const SMS_WEBHOOK = process.env.SMS_WEBHOOK_URL || '';
 const IM = { key: process.env.ILETIMERKEZI_KEY || '', hash: process.env.ILETIMERKEZI_HASH || '', sender: process.env.ILETIMERKEZI_SENDER || '' };
 const SMS_ON = !!SMS_WEBHOOK || !!(IM.key && IM.hash && IM.sender);
-const DEV_OTP = !SMS_ON || process.env.DEV_OTP === '1';
+const WA = { token: process.env.WA_TOKEN || '', id: process.env.WA_PHONE_ID || '', tpl: process.env.WA_TEMPLATE || '', lang: process.env.WA_LANG || 'tr' };
+const WA_ON = !!(WA.token && WA.id && WA.tpl);
+const DEV_OTP = !(SMS_ON || WA_ON) || process.env.DEV_OTP === '1';
+async function sendWa(phone, code) {
+  const r = await fetch(`https://graph.facebook.com/v21.0/${WA.id}/messages`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + WA.token }, body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: phone.replace('+', ''), type: 'template', template: { name: WA.tpl, language: { code: WA.lang }, components: [{ type: 'body', parameters: [{ type: 'text', text: code }] }, { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: code }] }] } }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !(j.messages && j.messages.length)) { console.log('WhatsApp hatası', JSON.stringify(j).slice(0, 400)); throw new Error('wa'); }
+}
+async function sendCode(phone, code) {
+  let err = null;
+  if (WA_ON) { try { await sendWa(phone, code); return; } catch (e) { err = e; } }
+  if (SMS_ON) { await sendSms(phone, `Şıp doğrulama kodun: ${code}`); return; }
+  throw err || new Error('kanal yok');
+}
 async function sendSms(phone, text) {
   if (IM.key && IM.hash && IM.sender) {
     const r = await fetch('https://api.iletimerkezi.com/v1/send-sms/json', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ request: { authentication: { key: IM.key, hash: IM.hash }, order: { sender: IM.sender, iys: '0', message: { text, receipents: { number: [phone.replace('+', '')] } } } } }) });
@@ -155,11 +168,11 @@ function ruleVehicle(t) {
 const routes = [];
 const R = (m, p, roles, fn) => routes.push({ m, re: new RegExp('^' + p.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), roles, fn });
 
-R('GET', '/api/config', null, () => { const s = S(); return { name: 'Şıp', tile: TILE_URL, dev_otp: DEV_OTP, sandbox_pay: ALLOW_SANDBOX_PAY, ist: IST, districts: DISTRICTS, veh: VEH, prices: ['moto', 'van', 'kam'].map(k => ({ k, name: VEH[k], base: s['p_' + k + '_base'], km: s['p_' + k + '_km'], min: s['p_' + k + '_min'] })), fee_rate: s.fee_rate, pro_mult: s.pro_mult, iban: s.iban, iban_name: s.iban_name, support_phone: s.support_phone, min_topup: s.min_topup, ai: !!process.env.ANTHROPIC_API_KEY }; });
+R('GET', '/api/config', null, () => { const s = S(); return { name: 'Şıp', tile: TILE_URL, gmaps: process.env.GOOGLE_MAPS_KEY || '', dev_otp: DEV_OTP, sandbox_pay: ALLOW_SANDBOX_PAY, ist: IST, districts: DISTRICTS, veh: VEH, prices: ['moto', 'van', 'kam'].map(k => ({ k, name: VEH[k], base: s['p_' + k + '_base'], km: s['p_' + k + '_km'], min: s['p_' + k + '_min'] })), fee_rate: s.fee_rate, pro_mult: s.pro_mult, iban: s.iban, iban_name: s.iban_name, support_phone: s.support_phone, min_topup: s.min_topup, ai: !!process.env.ANTHROPIC_API_KEY }; });
 
 /* --- Kimlik doğrulama --- */
 R('POST', '/api/auth/otp', null, async ({ body, ip }) => {
-  if (SMS_ON) { const t0 = now(), e = (OTP_IP.get(ip) || []).filter(x => x > t0 - 3600000); if (e.length >= 15) bad('Çok fazla istek. Bir saat sonra tekrar dene.', 429); e.push(t0); OTP_IP.set(ip, e); }
+  if (WA_ON || SMS_ON) { const t0 = now(), e = (OTP_IP.get(ip) || []).filter(x => x > t0 - 3600000); if (e.length >= 15) bad('Çok fazla istek. Bir saat sonra tekrar dene.', 429); e.push(t0); OTP_IP.set(ip, e); }
   const phone = normPhone(body.phone); if (!phone) bad('Geçerli bir cep telefonu gir (5xx xxx xx xx)');
   const o = one('SELECT * FROM otps WHERE phone=?', phone), t = now();
   if (o && o.win > t && o.sent >= 5) bad('Çok fazla deneme. Bir saat sonra tekrar dene.', 429);
@@ -168,7 +181,7 @@ R('POST', '/api/auth/otp', null, async ({ body, ip }) => {
   const code = demoAdm ? '123456' : (isAdm && /^\d{6}$/.test(ADMIN_CODE)) ? ADMIN_CODE : String(crypto.randomInt(100000, 1000000));
   const win = o && o.win > t ? o.win : t + 3600000, sent = o && o.win > t ? o.sent + 1 : 1;
   run('INSERT INTO otps(phone,hash,exp,tries,sent,win) VALUES(?,?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET hash=excluded.hash,exp=excluded.exp,tries=0,sent=excluded.sent,win=excluded.win', phone, hashOtp(phone, code), t + 300000, 0, sent, win);
-  if (SMS_ON) { try { await sendSms(phone, `Şıp doğrulama kodun: ${code}`); } catch { bad('SMS gönderilemedi, biraz sonra tekrar dene', 502); } }
+  if (WA_ON || SMS_ON) { try { await sendCode(phone, code); } catch { bad('Kod gönderilemedi, biraz sonra tekrar dene', 502); } }
   return { ok: true, phone, dev_code: DEV_OTP && (!isAdm || demoAdm) ? code : undefined };
 });
 R('POST', '/api/auth/verify', null, ({ body }) => {
@@ -352,18 +365,44 @@ R('POST', '/api/ai/suggest', ['customer'], async ({ body }) => {
 });
 
 /* --- Coğrafya proxy --- */
+const HERE_KEY = process.env.HERE_API_KEY || '';
+const ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+function flexDecode(str) {
+  let i = 0; const rd = () => { let r = 0, sh = 0, c; do { c = ABC.indexOf(str[i++]); if (c < 0) throw new Error('poly'); r |= (c & 31) << sh; sh += 5; } while (c & 32); return r; };
+  const sg = v => (v & 1) ? ~(v >> 1) : (v >> 1);
+  rd(); const hdr = rd(), prec = hdr & 15, third = (hdr >> 4) & 7, f = 10 ** prec; let la = 0, ln = 0; const out = [];
+  while (i < str.length) { la += sg(rd()); ln += sg(rd()); if (third) rd(); out.push([la / f, ln / f]); }
+  return out;
+}
+function hereText(a, label) {
+  const t = [[a.street, a.houseNumber].filter(Boolean).join(' '), a.district || a.subdistrict, a.city].filter(Boolean).join(', ');
+  return t || String(label || '').replace(/, Türkiye$/, '');
+}
 R('GET', '/api/geo/search', ['customer', 'driver', 'admin'], async ({ q }) => {
   const s = str(q.q, 100, 'Arama'); if (s.length < 3) return { results: [] };
+  if (HERE_KEY) {
+    try {
+      const j = await ext(`https://geocode.search.hereapi.com/v1/geocode?q=${encodeURIComponent(s)}&in=countryCode:TUR&at=41.0082,28.9784&limit=8&lang=tr&apiKey=${HERE_KEY}`, 6 * 3600e3);
+      const res = (j.items || []).filter(x => x.position && inIst(x.position.lat, x.position.lng)).slice(0, 6).map(x => ({ text: hereText(x.address || {}, x.title), full: (x.address && x.address.label) || x.title, lat: x.position.lat, lng: x.position.lng }));
+      if (res.length) return { results: res };
+    } catch { }
+  }
   const j = await ext(`${NOMINATIM}/search?format=jsonv2&addressdetails=1&limit=6&countrycodes=tr&viewbox=${IST.lng[0]},${IST.lat[1]},${IST.lng[1]},${IST.lat[0]}&bounded=1&q=${encodeURIComponent(s)}`, 6 * 3600e3);
   return { results: j.map(r => ({ text: r.display_name.split(',').slice(0, 3).join(',').trim(), full: r.display_name, lat: +r.lat, lng: +r.lon })) };
 });
 R('GET', '/api/geo/reverse', ['customer', 'driver', 'admin'], async ({ q }) => {
   const la = num(q.lat, -90, 90), ln = num(q.lng, -180, 180);
+  if (HERE_KEY) {
+    try { const j = await ext(`https://revgeocode.search.hereapi.com/v1/revgeocode?at=${la.toFixed(5)},${ln.toFixed(5)}&lang=tr&limit=1&apiKey=${HERE_KEY}`, 24 * 3600e3); const x = j.items && j.items[0]; if (x) { const t = hereText(x.address || {}, x.title); if (t) return { text: t }; } } catch { }
+  }
   try { const j = await ext(`${NOMINATIM}/reverse?format=jsonv2&zoom=18&lat=${la.toFixed(5)}&lon=${ln.toFixed(5)}`, 24 * 3600e3); const a = j.address || {}; const t = [[a.road, a.house_number].filter(Boolean).join(' '), a.suburb || a.neighbourhood, a.city_district || a.town].filter(Boolean).join(', '); return { text: t || (j.display_name || '').split(',').slice(0, 3).join(',') || `${nearest(la, ln)} (${la.toFixed(4)}, ${ln.toFixed(4)})` }; }
   catch { return { text: `${nearest(la, ln)} (${la.toFixed(4)}, ${ln.toFixed(4)})` }; }
 });
 R('GET', '/api/geo/route', ['customer', 'driver', 'admin'], async ({ q }) => {
   const a = [num(q.alat, -90, 90), num(q.alng, -180, 180)], b = [num(q.blat, -90, 90), num(q.blng, -180, 180)];
+  if (HERE_KEY) {
+    try { const j = await ext(`https://router.hereapi.com/v8/routes?transportMode=car&origin=${a[0]},${a[1]}&destination=${b[0]},${b[1]}&return=polyline,summary&apiKey=${HERE_KEY}`, 3600e3); const sec = j.routes && j.routes[0] && j.routes[0].sections && j.routes[0].sections[0]; if (sec) return { km: +(sec.summary.length / 1000).toFixed(1), min: Math.round(sec.summary.duration / 60), coords: flexDecode(sec.polyline) }; } catch { }
+  }
   try { const j = await ext(`${OSRM}/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`, 3600e3); const r = j.routes && j.routes[0]; if (!r) throw 0; return { km: +(r.distance / 1000).toFixed(1), min: Math.round(r.duration / 60), coords: r.geometry.coordinates.map(c => [c[1], c[0]]) }; }
   catch { const h = hav(a[0], a[1], b[0], b[1]) * 1.35; return { km: +h.toFixed(1), min: Math.round(h / 28 * 60), coords: [a, b], approx: true }; }
 });

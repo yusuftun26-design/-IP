@@ -65,15 +65,18 @@ const M = {
   setMe(lat, lng) { if (!this.g) return; if (this.me) this.me.setLatLng([lat, lng]); else this.me = L.marker([lat, lng], { icon: L.divIcon({ className: '', html: '<div class="pulse"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }), zIndexOffset: 800 }).addTo(this.g); },
   line(coords) { if (this.g && coords.length > 1) { L.polyline(coords, { color: '#fff', weight: 9, opacity: .9 }).addTo(this.g); L.polyline(coords, { color: '#5B5BF0', weight: 5, opacity: 1, lineCap: 'round' }).addTo(this.g); } },
   fit(pts, bottom) { if (!this.map || !pts.length) return; this.map.invalidateSize(); if (pts.length === 1) { this.map.setView(pts[0], 15); return; } this.map.fitBounds(pts, { paddingTopLeft: [36, 96], paddingBottomRight: [36, bottom || 300], maxZoom: 16 }); },
-  center(lat, lng, z) { if (this.map) this.map.setView([lat, lng], z || 15); }
+  center(lat, lng, z) { if (this.map) this.map.setView([lat, lng], z || 15); },
+  circle(lat, lng, r, color, fo) { if (this.g) L.circle([lat, lng], { radius: r, color, weight: 0, fillColor: color, fillOpacity: fo }).addTo(this.g); },
+  label(lat, lng, html) { if (this.g) L.marker([lat, lng], { icon: L.divIcon({ className: '', html, iconSize: [0, 0] }) }).addTo(this.g); },
+  carMarker(lat, lng, v, tip) { if (this.g) L.marker([lat, lng], { icon: this.carIcon(v) }).bindTooltip(tip || '').addTo(this.g); }
 };
 async function myPos(force) {
   if (ST.pos && !force && Date.now() - ST.pos.t < 30000) return ST.pos;
   return new Promise(res => { if (!navigator.geolocation) return res(null); navigator.geolocation.getCurrentPosition(p => { ST.pos = { lat: p.coords.latitude, lng: p.coords.longitude, t: Date.now() }; res(ST.pos); }, () => res(null), { enableHighAccuracy: true, timeout: 9000, maximumAge: 20000 }); });
 }
-const geoSearch = q => GET('/api/geo/search?q=' + encodeURIComponent(q)).then(r => r.results);
-const geoRev = (lat, lng) => GET(`/api/geo/reverse?lat=${lat}&lng=${lng}`).then(r => r.text);
-const geoRoute = (a, b) => GET(`/api/geo/route?alat=${a.lat}&alng=${a.lng}&blat=${b.lat}&blng=${b.lng}`);
+let geoSearch = q => GET('/api/geo/search?q=' + encodeURIComponent(q)).then(r => r.results);
+let geoRev = (lat, lng) => GET(`/api/geo/reverse?lat=${lat}&lng=${lng}`).then(r => r.text);
+let geoRoute = (a, b) => GET(`/api/geo/route?alat=${a.lat}&alng=${a.lng}&blat=${b.lat}&blng=${b.lng}`);
 const navLinks = (lat, lng) => `<a class="btn soft" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving">${I('nav')} Google Haritalar</a><a class="btn soft" target="_blank" rel="noopener" href="https://yandex.com.tr/maps/?rtext=~${lat},${lng}&rtt=auto">${I('nav')} Yandex Haritalar</a>`;
 
 /* ---------- Gerçek zamanlı ---------- */
@@ -128,6 +131,7 @@ function updateTab() {
 async function render(soft) {
   const my = ++rtok, view = $('#view');
   if (!ST.cfg) { try { ST.cfg = await GET('/api/config'); } catch (e) { view.className = 'page'; view.innerHTML = `<div class="empty">${I('info')}<p>Sunucuya ulaşılamıyor.<br>İnternet bağlantını kontrol et.</p><button class="btn s" data-a="reload">Tekrar dene</button></div>`; return; } }
+  if (ST.cfg && ST.cfg.gmaps && !GMAP.tried) await GMAP.load(ST.cfg.gmaps);
   if (!ST.token) { $('#app').classList.remove('wide'); return mount(my, Auth.view()); }
   if (!ST.me) { await loadMe(); if (!ST.me) return; }
   syncWatch();

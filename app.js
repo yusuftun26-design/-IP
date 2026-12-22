@@ -160,7 +160,9 @@ function mount(my, v, soft) {
 const ACT = {
   go: el => go(el.dataset.h), back: () => back(), closeModal, reload: () => location.reload(),
   dark: () => { setDark(!document.body.classList.contains('dark')); render(true); },
-  logout: () => logout(), nop: () => { }
+  logout: () => logout(), nop: () => { },
+  delAsk: () => modal(`<h3>Hesabını silelim mi?</h3><p class="mut">Kişisel bilgilerin ve belgelerin silinir. Bu işlem geri alınamaz. Devam eden siparişin ya da bakiyen varsa önce onları tamamlamalısın.</p><button class="btn bad" data-a="delDo">Evet, hesabımı sil</button><button class="btn soft" data-a="closeModal">Vazgeç</button>`),
+  delDo: async () => { try { await POST('/api/me/delete', { confirm: true }); closeModal(); logout(true); toast('Hesabın silindi'); } catch (e) { toast(e.message, true); } },
 };
 document.addEventListener('click', e => { const t = e.target.closest('[data-a]'); if (!t || t.disabled) return; const f = ACT[t.dataset.a]; if (f) { e.preventDefault(); f(t, e); } });
 document.addEventListener('input', e => { const t = e.target; if (t.dataset && t.dataset.m) { if (t.dataset.m.startsWith('nw.')) NW[t.dataset.m.slice(3)] = t.value; else FORM[t.dataset.m] = t.value; if (t.dataset.on && ACT[t.dataset.on]) ACT[t.dataset.on](t, e); } });
@@ -189,7 +191,7 @@ const Auth = {
       <button class="btn mt16" data-a="auVerify" ${a.busy ? 'disabled' : ''}>${a.busy ? '<div class="spin"></div>' : 'Giriş yap'}</button>
       <button class="btn soft" data-a="auBack">Numarayı değiştir</button>`}
     <div class="sp"></div>
-    <p class="c xs mut mt16">Devam ederek Kullanım Koşulları’nı ve KVKK Aydınlatma Metni’ni kabul etmiş olursun.</p>
+    <p class="c xs mut mt16">Devam ederek <a href="/yasal/kullanim.html" target="_blank">Kullanım Koşulları</a>’nı ve <a href="/yasal/kvkk.html" target="_blank">KVKK Aydınlatma Metni</a>’ni kabul etmiş olursun. <a href="/yasal/gizlilik.html" target="_blank">Gizlilik Politikası</a></p>
     <p class="c xs mt8">${adm ? '' : ''}</p></div>`;
     return { mode: 'page', tab: false, html, after() { const el = $(a.step === 1 ? '#ph' : '#otp'); if (el && !matchMedia('(pointer:coarse)').matches) el.focus(); } };
   }

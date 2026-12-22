@@ -38,6 +38,7 @@ async function sendSms(phone, text) {
 }
 const OTP_IP = new Map();
 const ADMIN_CODE = String(process.env.ADMIN_CODE || '');
+const REVIEW_PHONES = (process.env.REVIEW_PHONES || '').split(',').map(x => x.trim()).filter(Boolean), REVIEW_CODE = String(process.env.REVIEW_CODE || '');
 const ADMIN_PHONES = (process.env.ADMIN_PHONES || (DEV_OTP ? '+905550000000' : '')).split(',').map(s => s.trim()).filter(Boolean);
 const TILE_URL = process.env.TILE_URL || 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
 const OSRM = process.env.OSRM_URL || 'https://router.project-osrm.org';
@@ -71,7 +72,7 @@ const tx = fn => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('CO
 /* ---------- Ayarlar ---------- */
 const DEF = { fee_rate: 15, pro_mult: 1.8, welcome_bonus: 100, ref_bonus: 50, ref_share: 20, ref_share2: 30, ref_share3: 40, ref_n2: 10, ref_n3: 50, bid_pct: 30, pro_orders: 8, pro_days: 15, pro_min_rating: 4.5, istanbul_only: 1,
   p_moto_base: 60, p_moto_km: 9, p_moto_min: 90, p_van_base: 250, p_van_km: 22, p_van_min: 300, p_kam_base: 400, p_kam_km: 32, p_kam_min: 500,
-  iban: '', iban_name: '', support_phone: '', min_topup: 100, auto_cancel_min: 30 };
+  iban: '', iban_name: '', support_phone: '', co_name: '', co_addr: '', co_mail: '', co_tel: '', co_city: 'İstanbul', co_no: '', min_topup: 100, auto_cancel_min: 30 };
 function S() { const o = { ...DEF }; for (const r of all('SELECT key,value FROM settings')) o[r.key] = typeof DEF[r.key] === 'number' ? +r.value : r.value; return o; }
 const VEH = { moto: 'Motosiklet', van: 'Panelvan', kam: 'Kamyonet' };
 const IST = { lat: [40.75, 41.62], lng: [27.95, 29.95] };
@@ -177,11 +178,11 @@ R('POST', '/api/auth/otp', null, async ({ body, ip }) => {
   const o = one('SELECT * FROM otps WHERE phone=?', phone), t = now();
   if (o && o.win > t && o.sent >= 5) bad('Çok fazla deneme. Bir saat sonra tekrar dene.', 429);
   if (o && o.exp - 240000 > t) bad('Kod az önce gönderildi, 1 dakika bekle.', 429);
-  const isAdm = ADMIN_PHONES.includes(phone), demoAdm = !process.env.ADMIN_PHONES && DEV_OTP && phone === '+905550000000';
-  const code = demoAdm ? '123456' : (isAdm && /^\d{6}$/.test(ADMIN_CODE)) ? ADMIN_CODE : String(crypto.randomInt(100000, 1000000));
+  const isRev = REVIEW_PHONES.includes(phone) && /^\d{6}$/.test(REVIEW_CODE), isAdm = ADMIN_PHONES.includes(phone) || isRev, demoAdm = !process.env.ADMIN_PHONES && DEV_OTP && phone === '+905550000000';
+  const code = demoAdm ? '123456' : isRev ? REVIEW_CODE : (isAdm && /^\d{6}$/.test(ADMIN_CODE)) ? ADMIN_CODE : String(crypto.randomInt(100000, 1000000));
   const win = o && o.win > t ? o.win : t + 3600000, sent = o && o.win > t ? o.sent + 1 : 1;
   run('INSERT INTO otps(phone,hash,exp,tries,sent,win) VALUES(?,?,?,?,?,?) ON CONFLICT(phone) DO UPDATE SET hash=excluded.hash,exp=excluded.exp,tries=0,sent=excluded.sent,win=excluded.win', phone, hashOtp(phone, code), t + 300000, 0, sent, win);
-  if (WA_ON || SMS_ON) { try { await sendCode(phone, code); } catch { bad('Kod gönderilemedi, biraz sonra tekrar dene', 502); } }
+  if ((WA_ON || SMS_ON) && !isRev) { try { await sendCode(phone, code); } catch { bad('Kod gönderilemedi, biraz sonra tekrar dene', 502); } }
   return { ok: true, phone, dev_code: DEV_OTP && (!isAdm || demoAdm) ? code : undefined };
 });
 R('POST', '/api/auth/verify', null, ({ body }) => {
@@ -407,6 +408,20 @@ R('GET', '/api/geo/route', ['customer', 'driver', 'admin'], async ({ q }) => {
   catch { const h = hav(a[0], a[1], b[0], b[1]) * 1.35; return { km: +h.toFixed(1), min: Math.round(h / 28 * 60), coords: [a, b], approx: true }; }
 });
 
+R('POST', '/api/me/delete', ['customer', 'driver'], ({ user, body }) => {
+  if (body.confirm !== true) bad('Onay gerekli');
+  if (one("SELECT COUNT(*) n FROM orders WHERE (customer_id=? OR driver_id=?) AND status IN ('open','accepted','picked')", user.id, user.id).n) bad('Devam eden siparişin var. Önce onu tamamla veya iptal et.');
+  const dr = one('SELECT balance FROM drivers WHERE user_id=?', user.id);
+  if (dr && dr.balance > 0) bad(`Bakiyende ${dr.balance} ₺ var. Önce çekim talebi oluştur ya da destekle iletişime geç.`);
+  if (one("SELECT COUNT(*) n FROM withdrawals WHERE user_id=? AND status='pending'", user.id).n || one("SELECT COUNT(*) n FROM topups WHERE user_id=? AND status='pending'", user.id).n) bad('Bekleyen bakiye işleminin var. Sonuçlanınca tekrar dene.');
+  tx(() => {
+    for (const f of fs.readdirSync(path.join(DATA, 'uploads'))) if (f.startsWith(user.id + '-')) { try { fs.unlinkSync(path.join(DATA, 'uploads', f)); } catch { } }
+    run("UPDATE users SET name='Silinen hesap', phone=?, ref_code=NULL WHERE id=?", 'silindi-' + user.id, user.id);
+    if (dr) run("UPDATE drivers SET plate='', docs='{}', status='deleted', online=0, lat=NULL, lng=NULL WHERE user_id=?", user.id);
+    run('DELETE FROM messages WHERE user_id=?', user.id); run('DELETE FROM support WHERE user_id=?', user.id);
+  });
+  return { ok: true };
+});
 /* --- Cüzdan, bonus, mesaj --- */
 R('GET', '/api/wallet', ['driver'], ({ user }) => {
   const d = one('SELECT balance FROM drivers WHERE user_id=?', user.id);
@@ -506,12 +521,18 @@ const server = http.createServer(async (req, res) => {
         const ka = setInterval(() => res.write(': ka\n\n'), 25000); req.on('close', () => { clearInterval(ka); set.delete(res); if (!set.size) clients.delete(tk.u); }); return;
       }
       const r = routes.find(x => x.m === req.method && x.re.test(pth)); if (!r) return send(404, { error: 'Bulunamadı' });
-      let user = null; if (r.roles) { if (!tk || !r.roles.includes(tk.r)) return send(tk ? 403 : 401, { error: tk ? 'Yetkisiz' : 'Oturum gerekli' }); const row = one('SELECT id,role FROM users WHERE id=?', tk.u); if (!row) return send(401, { error: 'Oturum geçersiz' }); user = { id: row.id, role: row.role }; }
+      let user = null; if (r.roles) { if (!tk || !r.roles.includes(tk.r)) return send(tk ? 403 : 401, { error: tk ? 'Yetkisiz' : 'Oturum gerekli' }); const row = one('SELECT id,role,phone FROM users WHERE id=?', tk.u); if (!row || String(row.phone).startsWith('silindi-')) return send(401, { error: 'Oturum geçersiz' }); user = { id: row.id, role: row.role }; }
       const body = req.method === 'GET' ? {} : await readBody(req);
       const out = await r.fn({ user, body, q, ip: String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim(), p: r.re.exec(pth).groups || {} }, res); if (out === null) return; return send(200, out);
     }
     let f = pth === '/' ? '/index.html' : pth; f = path.normalize(path.join(PUB, f));
     if (!f.startsWith(PUB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) f = path.join(PUB, 'index.html');
+    if (f.includes(path.sep + 'yasal' + path.sep) && f.endsWith('.html')) {
+      const st = S(), esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const map = { '[ŞİRKET / İŞLETME UNVANI]': st.co_name, '[ADRES]': st.co_addr, '[E-POSTA]': st.co_mail, '[TELEFON]': st.co_tel || st.support_phone, '[ŞEHİR]': st.co_city, '[NUMARA]': st.co_no };
+      let h = fs.readFileSync(f, 'utf8'); for (const [k, v] of Object.entries(map)) if (v) h = h.split(k).join(esc(v));
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache', ...sec }); return res.end(h);
+    }
     const ext = path.extname(f); res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': ext === '.html' || ext === '.js' || ext === '.css' ? 'no-cache' : 'public, max-age=86400', ...sec }); fs.createReadStream(f).pipe(res);
   } catch (e) {
     const code = e instanceof HttpErr ? e.code : 500; if (code === 500) console.error(e);

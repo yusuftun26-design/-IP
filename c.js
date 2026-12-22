@@ -165,7 +165,7 @@ C['c/me'] = () => {
     <div class="card" style="padding:4px 14px"><button class="li" data-a="editName"><div class="ic">${I('edit')}</div><div class="b">Adımı düzenle</div><div class="sp"></div>${I('right', 's')}</button>
     <button class="li" data-a="go" data-h="#/c/support"><div class="ic o">${I('headset')}</div><div class="b">Destek</div><div class="sp"></div>${I('right', 's')}</button>
     <button class="li" data-a="dark"><div class="ic y">${I(document.body.classList.contains('dark') ? 'sun' : 'moon')}</div><div class="b">${document.body.classList.contains('dark') ? 'Açık' : 'Koyu'} tema</div></button>
-    <button class="li" data-a="logout"><div class="ic r">${I('logout')}</div><div class="b bad">Çıkış yap</div></button></div><p class="c xs mut">Şıp · Sürüm 1.0</p>`
+    <button class="li" data-a="logout"><div class="ic r">${I('logout')}</div><div class="b bad">Çıkış yap</div></button><button class="li" data-a="delAsk"><div class="ic r">${I('x')}</div><div class="b bad">Hesabımı sil</div></button></div><p class="c xs mut"><a href="/yasal/gizlilik.html" target="_blank">Gizlilik</a> · <a href="/yasal/kullanim.html" target="_blank">Koşullar</a> · <a href="/yasal/kvkk.html" target="_blank">KVKK</a><br>Şıp · Sürüm 1.0</p>`
   };
 };
 ACT.editName = () => modal(mh('Adını düzenle', `<div class="field"><input data-m="nm" value="${esc(ST.me.name || '')}" placeholder="Ad soyad"></div><button class="btn mt12" data-a="saveName">Kaydet</button>`));

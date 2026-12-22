@@ -89,6 +89,7 @@ const SET = [['Gelir', [['fee_rate', 'Teknik hizmet bedeli (%)'], ['pro_mult', '
 ['Fiyatlandırma (₺)', [['p_moto_base', 'Motosiklet · açılış'], ['p_moto_km', 'Motosiklet · km başı'], ['p_moto_min', 'Motosiklet · asgari'], ['p_van_base', 'Panelvan · açılış'], ['p_van_km', 'Panelvan · km başı'], ['p_van_min', 'Panelvan · asgari'], ['p_kam_base', 'Kamyonet · açılış'], ['p_kam_km', 'Kamyonet · km başı'], ['p_kam_min', 'Kamyonet · asgari']]],
 ['Davet geliri (hizmet bedelinden %)', [['ref_share', '1. kademe payı (%)'], ['ref_n2', '2. kademe için müşteri sayısı'], ['ref_share2', '2. kademe payı (%)'], ['ref_n3', '3. kademe için müşteri sayısı'], ['ref_share3', '3. kademe payı (%)']]],
 ['Pro koşulları', [['pro_orders', 'Gereken teslimat'], ['pro_days', 'Gereken gün'], ['pro_min_rating', 'Asgari puan']]],
+['Şirket bilgileri (yasal sayfalarda görünür)', [['co_name', 'Ticari unvan'], ['co_addr', 'Adres'], ['co_mail', 'E-posta'], ['co_tel', 'Telefon'], ['co_city', 'Yetkili şehir'], ['co_no', 'Vergi / MERSİS / VERBİS no']]],
 ['Ödeme ve destek', [['iban_name', 'Hesap sahibi'], ['iban', 'IBAN'], ['min_topup', 'Asgari yükleme (₺)'], ['support_phone', 'Destek telefonu'], ['auto_cancel_min', 'Otomatik iptal (dk)'], ['istanbul_only', 'Yalnızca İstanbul (1/0)']]]];
 A['a/settings'] = async () => {
   const { settings: s } = await GET('/api/admin/settings');
